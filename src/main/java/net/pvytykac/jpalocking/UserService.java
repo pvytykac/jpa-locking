@@ -35,6 +35,19 @@ public class UserService {
         return updateStatus(() -> userRepository.findById(id), status);
     }
 
+    public boolean flushContextUpdateStatusAndClearContext(String id, Status status) {
+        log.info("Flushing persistence context, updating status of user '{}' to '{}' and then clearing persitence context",
+                id, status);
+
+        return userRepository.flushUpdateStatusAndClearPersistenceContext(id, status) > 0L;
+    }
+
+    public boolean updateStatusWithoutFirstSelecting(String id, Status status) {
+        log.info("Updating status of user '{}' to '{}' without selecting first", id, status);
+
+        return userRepository.updateStatus(id, status) > 0L;
+    }
+
     private boolean updateStatus(Supplier<Optional<User>> userSupplier, Status status) {
         return userSupplier.get().filter(u -> u.getStatus() != status).map(user -> {
             user.setStatus(status);

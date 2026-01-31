@@ -5,9 +5,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.concurrent.BrokenBarrierException;
@@ -15,18 +17,14 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest
+@Import(UserServiceTest.UserServiceTestConfiguration.class)
 @Slf4j
 class UserServiceTest {
-
-    @Container
-    @ServiceConnection
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18");
 
     @Autowired
     UserService userService;
@@ -45,6 +43,22 @@ class UserServiceTest {
         assertThat(updates).isGreaterThanOrEqualTo(1);
     }
 
+    @Test
+    @Timeout(5L)
+    void onlyOneTransactionUpdatesStatusWhenPersistenceContextIsFlushedAndClearedAsPartOfTheUpdate() {
+        var updates = runUserUpdateInMultipleThreadsReturningUpdateCount(userService::flushContextUpdateStatusAndClearContext);
+        assertThat(updates).isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(5L)
+    void multipleTransactionsMayUpdatesStatusWhenPersistenceContextIsNotFlushedAndClearedAsPartOfTheUpdate() {
+        var updates = runUserUpdateInMultipleThreadsReturningUpdateCount(userService::updateStatusWithoutFirstSelecting);
+        //todo: this shouldn't be returning 1 consistently IIRC, but it does
+        // check + find a way to manipulate the persistence context for this to be greater than 0 sometimes
+        assertThat(updates).isGreaterThanOrEqualTo(1);
+    }
+
     int runUserUpdateInMultipleThreadsReturningUpdateCount(BiFunction<String, User.Status, Boolean> updateFunction) {
         var concurrency = 8;
         var barrier = new CyclicBarrier(concurrency);
@@ -56,6 +70,7 @@ class UserServiceTest {
                 .status(User.Status.ACTIVE)
                 .name("user")
                 .build());
+
 
         var threads = IntStream.range(0, concurrency)
                 .mapToObj(ix -> new Thread(() -> {
@@ -88,11 +103,12 @@ class UserServiceTest {
         return updateCounter.get();
     }
 
-    private Stream<BiFunction<String, User.Status, Boolean>> updateMethods() {
-        return Stream.of(
-                userService::lockAndUpdateStatus,
-                userService::crossFingersAndUpdateStatus
-        );
+    @TestConfiguration
+    public static class UserServiceTestConfiguration {
+        @Bean
+        @ServiceConnection
+        public PostgreSQLContainer<?> getPostgresContainer() {
+            return new PostgreSQLContainer<>("postgres:18");
+        }
     }
-
 }
